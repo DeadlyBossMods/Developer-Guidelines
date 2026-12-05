@@ -20,7 +20,7 @@ description: "Use when locating or organizing DBM pull screenshots and logs, che
 
 ## Crop check before OCR
 
-- Before running new OCR, check the pull's screenshots for unwanted surrounding UI, headers, or buttons. If no cropping is needed, proceed without prompting. Reusing an existing cache and refreshing its audit does not require a crop check.
+- Before running new OCR, check the pull's screenshots for unrelated text, UI, buttons, or lines that could confuse OCR. Empty space or black margins alone do not require cropping; if no cropping is needed, proceed without prompting. Reusing an existing cache and refreshing its audit does not require a crop check.
 - When cropping is needed, prepare non-destructive candidate crops that exclude unrelated UI while preserving every visible log row and both ends of each row. Preserve binary capture headers and framing; do not resize or resample. Cropping cannot recover content already clipped in the original.
 - Show the candidate crops to the user and ask them to verify and approve them before running OCR. Wait for explicit approval; revise rejected crops or stop if the boundaries are uncertain. Never proceed automatically on unapproved crops.
 - Run the canonical pipeline on a working pull folder containing the approved crops and any unchanged screenshots, preserving page order. Keep the originals untouched and preserve the resulting canonical cache, three pass files, and audit report with the original pull without overwriting an existing reviewed cache. Use the original images when investigating capture completeness or audit issues.
