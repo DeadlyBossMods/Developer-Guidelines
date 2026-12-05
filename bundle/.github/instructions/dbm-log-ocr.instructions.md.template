@@ -1,15 +1,22 @@
 ---
 name: DBM Log OCR
-description: "Use when locating DBM pull logs, checking screenshot capture completeness, interpreting screenshot logs or encounter timeline evidence, or changing log-derived timer routing. Defines the mandatory OCR cache and audit procedure."
+description: "Use when locating or organizing DBM pull screenshots and logs, checking capture completeness, interpreting screenshot logs or encounter timeline evidence, or changing log-derived timer routing. Defines the mandatory OCR cache and audit procedure."
 ---
 
 # DBM Log OCR Procedure
 
 ## Log discovery
 
-- Use user-supplied paths first. Otherwise start under `12.1 Logs/` and search the relevant hierarchy, not broad filename scans.
-- Known raid layouts use `<Difficulty>/<Week-or-PTR>/<BossFolder>`; Mythic+ layouts use `M+/<Week>/<Dungeon>/<BossFolder>` or the older `M+/<Dungeon>/<BossFolder>`. These are discovery hints, not exhaustive path requirements.
-- Search `12.0 Logs/` only when requested or needed to follow cited historical evidence; label that evidence's coverage explicitly. Encounter metadata, not folder labels, determines difficulty.
+- Use user-supplied paths first. Otherwise select the workspace's log root for the requested content and client version, and search the relevant hierarchy rather than broad filename scans. Distinguish current live content from PTR and retired historical logs; search retired logs only when requested or needed to follow cited historical evidence, and label their coverage.
+- Follow the workspace's current PTR or live-week organization. When organizing a new live capture, choose the latest existing week in the relevant difficulty or dungeon hierarchy, comparing week numbers numerically; do not invent weekly folders for a PTR organized under a static PTR folder.
+- Known raid layouts may use `<Difficulty>/<Week-or-PTR>/<BossFolder>`; Mythic+ layouts may use `M+/<Week-or-PTR>/<Dungeon>/<BossFolder>` or `M+/<Dungeon>/<BossFolder>`. These are discovery hints, not exhaustive path requirements. Encounter metadata, not folder labels, determines difficulty.
+
+## Latest automatic capture
+
+- When asked to capture or process the latest pull from screenshots, inspect only the top level of the configured screenshot inbox. Do not recursively search archived screenshots for automatic captures.
+- Identify the latest automatic capture and its page order from the screenshots, using the encounter-start line to identify the boss and captured encounter metadata for difficulty. Check completeness and page boundaries, and distinguish unrelated screenshots or adjacent pulls; timestamps alone do not prove that files belong to one pull. This discovery inspection does not replace the required OCR pipeline or audit.
+- Choose the applicable live-week or PTR destination, following the workspace's existing dungeon, boss, and pull naming conventions. Move only the verified screenshots into a separate pull folder, preserving their filenames and order. Do not overwrite files or mix pulls or existing reviewed caches. If the encounter, difficulty, capture boundaries, completeness, or destination is unclear, stop and ask rather than guessing or moving unrelated screenshots.
+- After moving, follow the crop check, approval, canonical OCR, and audit procedures below before analysis. Crops remain non-destructive; moving originals does not authorize editing them.
 
 ## Crop check before OCR
 
