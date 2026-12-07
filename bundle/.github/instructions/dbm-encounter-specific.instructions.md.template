@@ -1,6 +1,6 @@
 ---
 name: DBM Encounter-Specific Guidance
-description: "Use when maintaining Ulatek, Nekzali, The Coiled Altar, Crown of the Cosmos, Lightblinded Vanguard, Commander Kroluk, Derelict Duo, Mchimba, Shalhadaar, Vorasius, Lost Explorers, or Kithix. Consolidates scoped encounter exceptions and historical findings."
+description: "Use when maintaining Azhemoth, Ulatek, Nekzali, The Coiled Altar, Crown of the Cosmos, Lightblinded Vanguard, Commander Kroluk, Derelict Duo, Mchimba, Shalhadaar, Vorasius, Lost Explorers, or Kithix. Consolidates scoped encounter exceptions and historical findings."
 ---
 
 # DBM Encounter-Specific Guidance
@@ -11,6 +11,14 @@ description: "Use when maintaining Ulatek, Nekzali, The Coiled Altar, Crown of t
 - Consolidated on 2026-10-20 from saved memories, not revalidated against current modules or screenshots in this consolidation. Recorded observations retain their stated difficulty/corpus scope; they are not universal or current validation guarantees.
 - Before changing a recorded route, verify current code and relevant evidence using the [OCR procedure](dbm-log-ocr.instructions.md). Historical-only entries are not implementation instructions.
 - Source names below are historical provenance labels from the original guidance consolidation, not files supplied with this bundle or required local paths. Private memories, session plans, screenshot corpora, and prior test outputs are not distributed. Preserve provenance and evidence limitations; obtain relevant evidence from maintainers or reconstruct it before claiming new validation.
+
+## Azhemoth
+
+Scope: user-reported encounter behavior; no pull logs are available yet, and difficulty coverage is unknown.
+
+- Crystalline Rebound's cast cancels all existing timers; the boss then enters stage 2 and starts a Radiant Deluge timer. Investigate this cancellation and subsequent timer as candidate stage-1-to-2 signals.
+- A large clump of restarted stage-1 timers is a candidate signal for the return from stage 2 to stage 1.
+- Verify event order, timing, competing signals, and difficulty coverage against complete audited pulls before implementing routing. Identify mechanics offline; do not branch on restricted spell IDs or names at runtime.
 
 ## Ulatek
 
