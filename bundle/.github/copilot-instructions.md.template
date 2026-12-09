@@ -32,7 +32,7 @@
 - Before scaffolding boss modules or dungeon/raid packages from names, articles, or Wago.tools data, discovering patch-added delve bosses or variants by map ID, or looking up encounter, zone/map, journal, or difficulty IDs and build diffs, read and follow [DBM DB2 Data and Module Scaffolding](instructions/dbm-db2-scaffolding.instructions.md). Include matching localization and load-list wiring automatically; use hotfix-enabled table lookups, extend existing modules for confirmed boss variants instead of duplicating them, and preserve client-specific journal availability.
 
 ## Build and Test
-- Validate Lua syntax, Luacheck, and LuaLS diagnostics; repository CI defines lint and packaging checks. Follow the [scope-aware LuaLS validation checklist](instructions/dbm-development.instructions.md#luals-validation-parity): correctly configured focused local diagnostics suffice for encounter-only edits; core/shared changes require the full CI-equivalent check.
+- Validate Lua syntax, Luacheck, and LuaLS diagnostics; repository CI defines lint and packaging checks. Follow the [scope-aware LuaLS validation checklist](instructions/dbm-development.instructions.md#luals-validation-parity): use correctly configured edited-file diagnostics for dungeon changes; core changes require the full core-repository CI-equivalent check.
 - LuaLS is bundled with the VS Code Lua extension and may not be on `PATH`; use its installed server binary as described in the validation checklist instead of treating a failed shell lookup as a missing validator.
 - In-game demo: /dbm test. GUI buttons previewing renames, timers, and alerts are independent production features and must be preserved.
 
