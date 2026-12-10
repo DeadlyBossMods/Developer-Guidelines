@@ -87,7 +87,7 @@ def normalize_ocr_line(line: str) -> str:
     # We intentionally avoid force-prepending '1' here because it can overcorrect
     # clean values like '62.84' into '162.84'. Missing/extra digits are handled
     # later by neighbor-aware timestamp repair.
-    line = re.sub(r"^(\s*)[^\d\s]+(?=\d)", r"\g<1>", line)
+    line = re.sub(r"^(\s*)[^\d\s]+\s*(?=\d)", r"\g<1>", line)
 
     # Normalize OCR timestamp separators like '4/57:' or '316,04:' -> '4.57:' / '316.04:'.
     line = re.sub(r"^(\s*\d+)[/,](\d+\s*[:;])", r"\1.\2", line)
@@ -878,6 +878,136 @@ def _repair_hardcoded_timer_lines(lines: list[str]) -> tuple[list[str], int]:
     return repaired, replacements
 
 
+_EVENT_ID_RE = re.compile(r"eventID:?\s*(\d+)", re.IGNORECASE)
+
+
+def _event_pair_kind(line: str) -> tuple[str, str] | None:
+    """Return (pair group, event ID) for lines that share a timestamp with a partner line."""
+    m = _EVENT_ID_RE.search(line)
+    if not m:
+        return None
+    if "ENCOUNTER_TIMELINE_EVENT_ADDED" in line or re.search(r"Starting\s+hardcoded\s+timer", line, re.IGNORECASE):
+        return "start", m.group(1)
+    if "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" in line or re.search(r"Hardcoded\s+timer\s+terminated", line, re.IGNORECASE):
+        return "end", m.group(1)
+    return None
+
+
+def _neighbor_bounds(lines: list[str], idx: int) -> tuple[float | None, float | None]:
+    prev_ts = next((float(p[1]) for j in range(idx - 1, -1, -1) if (p := _parse_timestamp_prefix(lines[j]))), None)
+    next_ts = next((float(p[1]) for j in range(idx + 1, len(lines)) if (p := _parse_timestamp_prefix(lines[j]))), None)
+    return prev_ts, next_ts
+
+
+def _within_bounds(ts: float, bounds: tuple[float | None, float | None]) -> bool:
+    prev_ts, next_ts = bounds
+    return (prev_ts is None or ts >= prev_ts - 0.01) and (next_ts is None or ts <= next_ts + 0.01)
+
+
+def _strip_line_prefix(line: str) -> str:
+    return re.sub(r"^[\s'`\"”:;|_.]+", "", line)
+
+
+def _repair_event_pair_timestamps(lines: list[str]) -> tuple[list[str], int]:
+    """Restore a lost timestamp from the paired row of the same event ID.
+
+    ADDED/Starting-hardcoded rows and STATE_CHANGED/terminated rows for one event ID are
+    emitted at the same time. Requires a timestamped partner within 3 rows that lies
+    inside the neighboring timestamps.
+    """
+    repaired = list(lines)
+    replacements = 0
+    for idx, line in enumerate(repaired):
+        if line.startswith("===") or line == BINARY_CACHE_MARKER or _parse_timestamp_prefix(line):
+            continue
+        kind = _event_pair_kind(line)
+        if not kind:
+            continue
+        candidates = set()
+        for j in range(max(0, idx - 3), min(len(repaired), idx + 4)):
+            if j == idx or repaired[j].startswith("==="):
+                continue
+            parts = _parse_timestamp_prefix(repaired[j])
+            if parts and _event_pair_kind(repaired[j]) == kind:
+                candidates.add(parts[1])
+        if len(candidates) != 1:
+            continue
+        ts = next(iter(candidates))
+        if not _within_bounds(float(ts), _neighbor_bounds(repaired, idx)):
+            continue
+        repaired[idx] = f"{ts}: {_strip_line_prefix(line)}"
+        replacements += 1
+    return repaired, replacements
+
+
+def _load_pass_page_maps(folder: str) -> list[dict[str, list[str]]]:
+    """Load log1/2/3.txt from a pull folder as per-image line lists."""
+    maps: list[dict[str, list[str]]] = []
+    for name in LOG_VARIANT_FILENAMES:
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        pages: dict[str, list[str]] = {}
+        current: list[str] | None = None
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for raw in f:
+                text = raw.rstrip("\n")
+                m = re.match(r"^=== (.+) ===$", text)
+                if m:
+                    current = pages.setdefault(m.group(1), [])
+                elif current is not None and text.strip():
+                    current.append(normalize_ocr_line(text))
+        maps.append(pages)
+    return maps
+
+
+def _line_match_key(line: str) -> str:
+    body = re.sub(r"^\d+[.,]\d+\s*[:;]\s*", "", _strip_line_prefix(line))
+    return re.sub(r"[^a-z0-9]", "", _strip_line_prefix(body).lower())[:28]
+
+
+def _recover_timestamps_from_passes(
+    lines: list[str], pass_maps: list[dict[str, list[str]]],
+) -> tuple[list[str], int]:
+    """Restore timestamps the consensus lost but an individual OCR pass read.
+
+    Rows are matched within the same image by text key and occurrence order. A timestamp
+    is accepted only when exactly one distinct value is found and it lies inside the
+    neighboring canonical timestamps.
+    """
+    repaired = list(lines)
+    replacements = 0
+    page_name: str | None = None
+    binary = False
+    seen: dict[str, int] = {}
+    for idx, line in enumerate(repaired):
+        header = re.match(r"^=== (.+) ===$", line)
+        if header:
+            page_name, binary, seen = header.group(1), False, {}
+            continue
+        if line == BINARY_CACHE_MARKER:
+            binary = True
+            continue
+        if binary or page_name is None or not line.strip():
+            continue
+        key = _line_match_key(line)
+        occurrence = seen.get(key, 0)
+        seen[key] = occurrence + 1
+        if _parse_timestamp_prefix(line) or not key:
+            continue
+        candidates: set[str] = set()
+        for pages in pass_maps:
+            matches = [p for p in pages.get(page_name, []) if _line_match_key(p) == key]
+            if occurrence < len(matches) and (parts := _parse_timestamp_prefix(matches[occurrence])):
+                candidates.add(parts[1])
+        candidates = {c for c in candidates if _within_bounds(float(c), _neighbor_bounds(repaired, idx))}
+        if len(candidates) != 1:
+            continue
+        repaired[idx] = f"{next(iter(candidates))}: {_strip_line_prefix(line)}"
+        replacements += 1
+    return repaired, replacements
+
+
 def _postprocess_consensus_lines(lines: list[str]) -> tuple[list[str], int]:
     """Apply cross-line repairs that benefit from file-level consensus."""
     total = 0
@@ -900,6 +1030,8 @@ def _postprocess_consensus_lines(lines: list[str]) -> tuple[list[str], int]:
     out, n = _repair_timestamp_prefix_outliers(out)
     total += n
     out, n = _repair_timestamp_anomalies(out)
+    total += n
+    out, n = _repair_event_pair_timestamps(out)
     total += n
     return out, total
 
@@ -1198,6 +1330,9 @@ def ocr_folder(
     tagged = [(fname, [BINARY_CACHE_MARKER, *lines] if fname in binary_pages else lines)
               for fname, lines in consensus]
     lines_out, _ = _postprocess_capture_lines(_flatten_pages(tagged))
+    lines_out, _ = _recover_pass_timestamps(
+        lines_out, [{fname: lines for fname, lines in pages} for pages in pass_outputs],
+    )
     return lines_out
 
 
@@ -1223,6 +1358,15 @@ def _postprocess_capture_lines(lines: list[str]) -> tuple[list[str], int]:
     corrected, count = _postprocess_consensus_lines(pending)
     output.extend(corrected)
     return output, repairs + count
+
+
+def _recover_pass_timestamps(
+    lines: list[str], pass_maps: list[dict[str, list[str]]],
+) -> tuple[list[str], int]:
+    """Recover timestamps from individual OCR passes, then from event-ID partner rows."""
+    out, total = _recover_timestamps_from_passes(lines, pass_maps)
+    out, n = _repair_event_pair_timestamps(out)
+    return out, total + n
 
 
 def audit_ocr_lines(lines: list[str]) -> list[str]:
@@ -1426,6 +1570,14 @@ def normalize_cached_logs(dry_run: bool = False) -> None:
             line_changes += post_repairs
             total_timestamp_repairs += post_repairs
             new_lines = [line + "\n" for line in repaired_lines]
+
+        recovered_lines, recovered = _recover_pass_timestamps(
+            [l.rstrip("\n") for l in new_lines], _load_pass_page_maps(os.path.dirname(lf)),
+        )
+        if recovered:
+            line_changes += recovered
+            total_timestamp_repairs += recovered
+            new_lines = [line + "\n" for line in recovered_lines]
 
         if line_changes > 0:
             changed += 1
