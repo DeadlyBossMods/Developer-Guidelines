@@ -6,7 +6,9 @@ For each folder containing screenshot images (PNG/JPG/JPEG), produces a "log.txt
 only the relevant DBM lines (ENCOUNTER_TIMELINE_EVENT_ADDED,
 ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED, ENCOUNTER_WARNING including severity,
 DBM_SetStage, ENCOUNTER_START, and UTC/UF/IEEU debug evidence for deterministic
-phase changes and warning disambiguation).
+phase changes and warning disambiguation). Unit cast/state rows (UNIT_SPELLCAST_*,
+UNIT_FACTION, UNIT_MODEL_CHANGED, UNIT_POWER_BAR_*) and boss chat rows are kept too:
+clients without timeline events (Forever) log these instead, at the default Forever log filter level.
 Folders with an existing log.txt are skipped unless --force is passed.
 
 Usage:
@@ -46,7 +48,49 @@ RELEVANT_PATTERNS = (
     "UTC fired for",
     "UF fired for",
     "IEEU fired for",
+    # Unit events and boss chat (DevTools/CombatDetection debug rows).
+    "UNIT_SPELLCAST_",
+    "UNIT_FACTION fired for",
+    "UNIT_MODEL_CHANGED fired for",
+    "UNIT_POWER_BAR_SHOW fired for",
+    "UNIT_POWER_BAR_HIDE fired for",
+    "CHAT_MSG_MONSTER_YELL",
+    "CHAT_MSG_MONSTER_EMOTE",
+    "CHAT_MSG_MONSTER_SAY",
+    "RAID_BOSS_EMOTE",
+    "RAID_BOSS_WHISPER",
 )
+
+# UNIT_SPELLCAST_* suffixes, longest first so e.g. NOT_INTERRUPTIBLE wins over INTERRUPTIBLE.
+UNIT_SPELLCAST_SUFFIXES = (
+    "NOT_INTERRUPTIBLE", "CHANNEL_UPDATE", "CHANNEL_START", "CHANNEL_STOP",
+    "EMPOWER_UPDATE", "EMPOWER_START", "EMPOWER_STOP", "RETICLE_TARGET", "RETICLE_CLEAR",
+    "INTERRUPTIBLE", "FAILED_QUIET", "INTERRUPTED", "SUCCEEDED", "DELAYED", "FAILED",
+    "START", "STOP", "SENT",
+)
+# OCR reads the leading "UNIT" as LINIT/LNIT/UNlT and splits tokens with spaces or dots.
+_OCR_UNIT = r"(?<![A-Za-z])[LU1I|]{1,2}N[I1l|]T"
+UNIT_SPELLCAST_RE = re.compile(
+    _OCR_UNIT + r"[\W_]*SPELL[\W_]*CAST[\W_]*(?P<suffix>"
+    + "|".join(s.replace("_", r"[\W_]*") for s in UNIT_SPELLCAST_SUFFIXES)
+    + r")\b",
+    re.IGNORECASE,
+)
+UNIT_STATE_EVENT_RES = (
+    (re.compile(_OCR_UNIT + r"[\W_]*FACTION\b", re.IGNORECASE), "UNIT_FACTION"),
+    (re.compile(_OCR_UNIT + r"[\W_]*MODEL[\W_]*CHANGED\b", re.IGNORECASE), "UNIT_MODEL_CHANGED"),
+    (re.compile(_OCR_UNIT + r"[\W_]*POWER[\W_]*BAR[\W_]*SHOW\b", re.IGNORECASE), "UNIT_POWER_BAR_SHOW"),
+    (re.compile(_OCR_UNIT + r"[\W_]*POWER[\W_]*BAR[\W_]*HIDE\b", re.IGNORECASE), "UNIT_POWER_BAR_HIDE"),
+    (re.compile(r"\bCHAT[\W_]*MSG[\W_]*MONSTER[\W_]*(YELL|EMOTE|SAY)\b", re.IGNORECASE), None),
+    (re.compile(r"\bCHAT[\W_]*MSG[\W_]*RAID[\W_]*BOSS[\W_]*EMOTE\b", re.IGNORECASE), "CHAT_MSG_RAID_BOSS_EMOTE"),
+)
+# Rows whose event is one of the unit/chat families above (after normalization).
+UNIT_EVENT_ROW_RE = re.compile(
+    r"\b(?P<event>UNIT_SPELLCAST_[A-Z_]+|UNIT_FACTION|UNIT_MODEL_CHANGED|UNIT_POWER_BAR_(?:SHOW|HIDE)"
+    r"|CHAT_MSG_MONSTER_(?:YELL|EMOTE|SAY)|CHAT_MSG_RAID_BOSS_EMOTE|RAID_BOSS_EMOTE|RAID_BOSS_WHISPER)\b"
+)
+# Spell ID of a cast row, e.g. "...Onyxia's Wing Buffet (18500) [Level:-1]".
+UNIT_SPELL_ID_RE = re.compile(r"\((?P<spell_id>\d{3,8})\)\s*(?:\[|$)")
 
 LOG_FILENAME = "log.txt"
 OCR_ISSUES_FILENAME = "ocr_issues.txt"
@@ -89,8 +133,8 @@ def normalize_ocr_line(line: str) -> str:
     # later by neighbor-aware timestamp repair.
     line = re.sub(r"^(\s*)[^\d\s]+\s*(?=\d)", r"\g<1>", line)
 
-    # Normalize OCR timestamp separators like '4/57:' or '316,04:' -> '4.57:' / '316.04:'.
-    line = re.sub(r"^(\s*\d+)[/,](\d+\s*[:;])", r"\1.\2", line)
+    # Normalize OCR timestamp separators like '4/57:', '316,04:' or '37-23:' -> '4.57:' / '316.04:' / '37.23:'.
+    line = re.sub(r"^(\s*\d+)[/,\-](\d+\s*[:;])", r"\1.\2", line)
 
     # Normalize split integer-part timestamp artifacts like '1.47.86:' -> '147.86:'.
     line = re.sub(r"^(\s*)(\d)\.(\d{2,3})\.(\d+\s*[:;])", r"\1\2\3.\4", line)
@@ -144,6 +188,33 @@ def normalize_ocr_line(line: str) -> str:
 
     # Normalize noisy cast-count suffixes (e.g. '(1!)' -> '(1)').
     line = re.sub(r"\((\d+)!\)", r"(\1)", line)
+
+    # Unit event and boss chat tokens, e.g. 'LINIT_SPELLCAST_START' or
+    # 'UNIT. SPELLCAST_ SUCCEEDED' -> 'UNIT_SPELLCAST_SUCCEEDED'.
+    line = UNIT_SPELLCAST_RE.sub(
+        lambda m: "UNIT_SPELLCAST_" + "_".join(re.findall(r"[A-Z]+", m.group("suffix").upper())),
+        line,
+    )
+    for pattern, canonical in UNIT_STATE_EVENT_RES:
+        line = pattern.sub(lambda m, c=canonical: c or f"CHAT_MSG_MONSTER_{m.group(1).upper()}", line)
+    # The red CHAT_MSG prefix is often unreadable ('C111 Sc MONSTER YELL.', 'CH) N50. MONSTER YELL.');
+    # 'MONSTER YELL' right after the timestamp still identifies the row.
+    line = re.sub(
+        r"^(\s*\d+(?:\.\d+)?\s*[:;]\s*)(?:[^\s:]{1,6}[\s._]+){0,3}?MONSTER[\W_]*(YELL|EMOTE|SAY)\b\W*?(?=\s*fired\b|\s*fred\b)",
+        lambda m: f"{m.group(1)}CHAT_MSG_MONSTER_{m.group(2).upper()}:",
+        line,
+        flags=re.IGNORECASE,
+    )
+    line = re.sub(r"(CHAT_MSG_MONSTER_(?:YELL|EMOTE|SAY):)\s*(?:Fired|fred)\b", r"\1 fired", line)
+    line = re.sub(r"\bFired for\b", "fired for", line)
+
+    # Unit tokens ending in a misread '1', e.g. 'nameplate!:' / 'nameplatel:' -> 'nameplate1:',
+    # or split from their number, e.g. 'nameplate 1:' -> 'nameplate1:'.
+    line = re.sub(r"\b(nameplate|boss|arena|party|raid)[!lI|](?=\d*\s*[:;])", r"\g<1>1", line)
+    line = re.sub(r"\b(nameplate|boss|arena|party|raid)\s+(\d+)(?=\s*[:;])", r"\g<1>\g<2>", line)
+
+    # Level tag with a lost colon, e.g. '[Level-1]' -> '[Level:-1]'.
+    line = re.sub(r"\[Level\s*[;.,]?\s*(-?\d+)\]", r"[Level:\1]", line)
     return line
 
 
@@ -755,6 +826,7 @@ def _repair_missing_timestamp_prefixes(lines: list[str]) -> tuple[list[str], int
       - ': ENCOUNTER_TIMELINE_EVENT_ADDED ...'
       - "': ENCOUNTER_TIMELINE_EVENT_ADDED ..."
       - ': Starting hardcoded timer for eventID ...'
+      - ': UNIT_SPELLCAST_SUCCEEDED fired for ...'
 
     Strategy: restore a timestamp only when both immediate timestamp neighbors
     agree that the row belongs to the same batch. A missing timestamp is safer
@@ -764,7 +836,8 @@ def _repair_missing_timestamp_prefixes(lines: list[str]) -> tuple[list[str], int
     replacements = 0
 
     missing_prefix_re = re.compile(
-        r"^\s*['`\"”]?\s*(?:[:;]\s*)?(?P<body>(?:ENCOUNTER_TIMELINE_EVENT_ADDED|ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED|Starting\s+hardcoded\s+timer\s+for\s+eventID|Hardcoded\s+timer\s+terminated\s+for\s+eventID|Timer\s+.*?refreshed\s+before\s+expired).*)$",
+        r"^\s*['`\"”]?\s*(?:[:;]\s*)?(?P<body>(?:ENCOUNTER_TIMELINE_EVENT_ADDED|ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED|Starting\s+hardcoded\s+timer\s+for\s+eventID|Hardcoded\s+timer\s+terminated\s+for\s+eventID|Timer\s+.*?refreshed\s+before\s+expired"
+        r"|UNIT_SPELLCAST_[A-Z_]+|UNIT_FACTION|UNIT_MODEL_CHANGED|UNIT_POWER_BAR_(?:SHOW|HIDE)|CHAT_MSG_MONSTER_(?:YELL|EMOTE|SAY)|CHAT_MSG_RAID_BOSS_EMOTE|RAID_BOSS_EMOTE|RAID_BOSS_WHISPER).*)$",
         re.IGNORECASE,
     )
 
@@ -801,6 +874,89 @@ def _repair_missing_timestamp_prefixes(lines: list[str]) -> tuple[list[str], int
         repaired[idx] = f"{ts:.2f}: {body}"
         known_ts[idx] = ts
         replacements += 1
+
+    return repaired, replacements
+
+
+def _repair_unit_event_rows(lines: list[str]) -> tuple[list[str], int]:
+    """Repair unit/chat rows from adjacent rows of the same cast.
+
+    A cast logs several rows with one timestamp (START, or SUCCEEDED and STOP, on
+    nameplate and focus), so a damaged row can borrow from an intact sibling:
+      - lost decimal point ('3747:' -> '37.47:') when it fits between its neighbors,
+      - lost last decimal ('21.4:' -> '21.44:') when exactly one nearby sibling extends it,
+      - lost unit number ('nameplate:' -> 'nameplate1:') from same-spell siblings at the same time.
+    Anything ambiguous is left for the audit.
+    """
+    repaired = list(lines)
+    replacements = 0
+    window = 3
+
+    def timestamp_at(idx: int) -> float | None:
+        parts = _parse_timestamp_prefix(repaired[idx])
+        return float(parts[1]) if parts else None
+
+    def nearest_timestamp(idx: int, step: int) -> float | None:
+        j = idx + step
+        while 0 <= j < len(repaired):
+            ts = timestamp_at(j)
+            if ts is not None:
+                return ts
+            j += step
+        return None
+
+    def siblings(idx: int) -> list[int]:
+        return [j for j in range(max(0, idx - window), min(len(repaired), idx + window + 1))
+                if j != idx and _unit_event_identity(repaired[j])]
+
+    for idx, line in enumerate(repaired):
+        if not _unit_event_identity(line):
+            continue
+        m = re.match(r"^(\s*)(\d{3,6})(\s*[:;])", line)
+        if not m:
+            continue
+        candidate = float(f"{m.group(2)[:-2]}.{m.group(2)[-2:]}")
+        prev_ts, next_ts = nearest_timestamp(idx, -1), nearest_timestamp(idx, 1)
+        if prev_ts is None or next_ts is None or not (prev_ts - 0.02 <= candidate <= next_ts + 0.02):
+            continue
+        repaired[idx] = f"{m.group(1)}{candidate:.2f}{m.group(3)}{line[m.end():]}"
+        replacements += 1
+
+    for idx, line in enumerate(repaired):
+        identity = _unit_event_identity(line)
+        parts = _parse_timestamp_prefix(line)
+        if not identity or not parts or not re.fullmatch(r"\d+\.\d", parts[1]):
+            continue
+        extensions = set()
+        for j in siblings(idx):
+            sibling_parts = _parse_timestamp_prefix(repaired[j])
+            if (sibling_parts and re.fullmatch(r"\d+\.\d{2}", sibling_parts[1])
+                    and sibling_parts[1].startswith(parts[1])
+                    and _unit_event_identity(repaired[j])[1] == identity[1]):
+                extensions.add(sibling_parts[1])
+        if len(extensions) == 1:
+            repaired[idx] = f"{parts[0]}{extensions.pop()}{parts[2]}{line[len(''.join(parts)):]}"
+            replacements += 1
+
+    unit_re = re.compile(r"fired for\s+(nameplate|boss|arena|party|raid)(\d*)\s*:")
+    for idx, line in enumerate(repaired):
+        identity = _unit_event_identity(line)
+        unit_match = unit_re.search(line)
+        ts = timestamp_at(idx)
+        if not identity or not identity[1] or not unit_match or unit_match.group(2) or ts is None:
+            continue
+        numbers = set()
+        for j in siblings(idx):
+            sibling_match = unit_re.search(repaired[j])
+            sibling_ts = timestamp_at(j)
+            if (sibling_match and sibling_match.group(1) == unit_match.group(1) and sibling_match.group(2)
+                    and sibling_ts is not None and abs(sibling_ts - ts) <= 0.02
+                    and _unit_event_identity(repaired[j])[1] == identity[1]):
+                numbers.add(sibling_match.group(2))
+        if len(numbers) == 1:
+            start, end = unit_match.span()
+            repaired[idx] = f"{line[:start]}fired for {unit_match.group(1)}{numbers.pop()}:{line[end:]}"
+            replacements += 1
 
     return repaired, replacements
 
@@ -1021,6 +1177,8 @@ def _postprocess_consensus_lines(lines: list[str]) -> tuple[list[str], int]:
     total += n
     out, n = _repair_durations_by_spell(out)
     total += n
+    out, n = _repair_unit_event_rows(out)
+    total += n
     out, n = _repair_missing_timestamp_prefixes(out)
     total += n
     out, n = _repair_bootstrap_timestamps(out)
@@ -1092,6 +1250,19 @@ def _extract_timeline_event_id(line: str) -> str | None:
     """Return a timeline event's runtime ID when the OCR line contains one."""
     m = re.search(r"\beventID\s*:\s*(\d+)", line, flags=re.IGNORECASE)
     return m.group(1) if m else None
+
+
+def _unit_event_identity(line: str) -> tuple[str, str | None] | None:
+    """Return (event, spell ID) for a unit/chat event row, e.g. ('UNIT_SPELLCAST_START', '18500').
+
+    Consecutive cast rows look alike, so consensus uses this to keep an OCR pass
+    that lost a row from substituting its neighbor.
+    """
+    m = UNIT_EVENT_ROW_RE.search(line)
+    if not m:
+        return None
+    spell_match = UNIT_SPELL_ID_RE.search(line)
+    return m.group("event"), spell_match.group("spell_id") if spell_match else None
 
 
 def _timeline_event_kind(line: str) -> str | None:
@@ -1211,6 +1382,7 @@ def _consensus_pages(pass_pages: list[list[tuple[str, list[str]]]]) -> list[tupl
             base_has_spell = "spellID" in base_line
             base_event_id = _extract_timeline_event_id(base_line)
             base_event_kind = _timeline_event_kind(base_line)
+            base_unit_identity = _unit_event_identity(base_line)
             compatible = []
             for cand in candidates:
                 if base_has_event and "eventID" not in cand:
@@ -1221,6 +1393,12 @@ def _consensus_pages(pass_pages: list[list[tuple[str, list[str]]]]) -> list[tupl
                     continue
                 if base_event_kind and _timeline_event_kind(cand) != base_event_kind:
                     continue
+                if base_unit_identity:
+                    cand_identity = _unit_event_identity(cand)
+                    if not cand_identity or cand_identity[0] != base_unit_identity[0]:
+                        continue
+                    if base_unit_identity[1] and cand_identity[1] != base_unit_identity[1]:
+                        continue
                 compatible.append(cand)
 
             # If a structured baseline event has no matching candidate, retain
@@ -1416,6 +1594,26 @@ def audit_ocr_lines(lines: list[str]) -> list[str]:
                     f"TIMESTAMP DROP [{line_ref(line_number)}]: {previous_timestamp:.2f} -> {timestamp:.2f}; inspect image."
                 )
             last_timestamp_by_image[current_image] = timestamp
+
+        unit_identity = _unit_event_identity(line)
+        if unit_identity:
+            event, spell_id = unit_identity
+            if timestamp_parts is None:
+                issues.append(f"MISSING TIMESTAMP [{line_ref(line_number)}]: {line}")
+            elif not re.fullmatch(r"\d+\.\d{2}", timestamp_parts[1]):
+                issues.append(
+                    f"MALFORMED TIMESTAMP [{line_ref(line_number)}]: {timestamp_parts[1]} (logs show two decimals); inspect image."
+                )
+            if event.startswith("UNIT_"):
+                unit_match = re.search(r"fired for\s+(?P<unit>[A-Za-z]+)(?P<number>\d*)\s*:", line)
+                if not unit_match:
+                    issues.append(f"MALFORMED UNIT EVENT [{line_ref(line_number)}]: no unit token; {line}")
+                elif unit_match.group("unit") in ("nameplate", "boss", "arena", "party", "raid") and not unit_match.group("number"):
+                    issues.append(f"MALFORMED UNIT EVENT [{line_ref(line_number)}]: unit number lost; {line}")
+            if (event.startswith("UNIT_SPELLCAST_") and spell_id is None
+                    and event not in ("UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE")):
+                issues.append(f"MALFORMED UNIT EVENT [{line_ref(line_number)}]: no spell ID; {line}")
+            continue
 
         if "ENCOUNTER_TIMELINE_EVENT_ADDED" in line:
             match = added_re.search(line)

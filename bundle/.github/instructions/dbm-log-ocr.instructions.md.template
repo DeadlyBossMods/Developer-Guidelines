@@ -53,6 +53,8 @@ Inspect every screenshot implicated by an audit issue. Correct `log.txt` directl
 
 Report genuinely ambiguous issues or confirmed API anomalies before routing work. If the audit still flags image-confirmed lines, distinguish those reviewed flags from unresolved errors; never guess a repair merely to clear a warning.
 
+Unit cast/state rows (`UNIT_SPELLCAST_*`, `UNIT_FACTION`, `UNIT_MODEL_CHANGED`, `UNIT_POWER_BAR_*`) and boss chat rows are kept; this is the main evidence on clients without timeline events (Forever). The audit flags their missing or truncated timestamps, lost unit numbers and missing spell IDs. A misread digit that stays in sequence (e.g. `158.15` read as `150.15`) is not detectable; prefer the binary capture font for cast timing, or confirm against other evidence.
+
 Images remain authoritative; the repaired canonical cache is the reusable working source. Do not reopen all images in later sessions unless a specific doubt or missing evidence requires it.
 
 ## Evidence boundaries
