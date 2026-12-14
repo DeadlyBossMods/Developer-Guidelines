@@ -68,6 +68,98 @@ class CodeTests(unittest.TestCase):
             self.assertEqual(metadata.fsType, 0)
 
 
+class OCRCoverageTests(unittest.TestCase):
+    def test_text_pipeline_retains_all_event_families_and_unknown_text(self):
+        rows = [
+            f"1.00: {event} fired for nameplate1: Test unit's Test spell (123)"
+            for event in ocr_logs.UNIT_EVENTS
+            if event != "UNIT_COMBAT"
+        ] + [
+            "1.00: UNIT_COMBAT fired for nameplate1: Test unit [Action:WOUND FlagText: Amount:123 SchoolMask:4]",
+            "1.01: CHAT_MSG_MONSTER_EMOTE: fired: Test emote",
+            "1.02: ENCOUNTER_END: event fired: 1 Test boss 14 20 1",
+            "1.03: NEW_UNKNOWN_EVENT: preserve this payload",
+            "unreadable continuation ???",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "page.png").touch()
+            result = subprocess.CompletedProcess([], 0, "\n".join(rows), "")
+            with patch.object(ocr_logs.subprocess, "run", return_value=result) as run:
+                output = ocr_logs.ocr_folder(directory, capture_format="text")
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(output, ["=== page.png ===", *rows])
+            for filename in ocr_logs.LOG_VARIANT_FILENAMES:
+                self.assertEqual(Path(directory, filename).read_text().splitlines(), output)
+            issues = ocr_logs.audit_ocr_lines(output)
+            self.assertEqual(len(issues), 3, issues)
+            self.assertTrue(any("UNRECOGNIZED DEBUG ROW [page.png, log line" in issue
+                                and "NEW_UNKNOWN_EVENT" in issue for issue in issues))
+            self.assertTrue(any("WRAPPED TEXT" in issue and "unreadable continuation" in issue for issue in issues))
+
+    def test_header_repairs_do_not_guess_payload_values(self):
+        line = "2,50: unit spellcast channel start fired for target: Rouncied spell (123)"
+        repaired = ocr_logs.normalize_ocr_line(line)
+        self.assertIn("2.50: UNIT_SPELLCAST_CHANNEL_START fired for target:", repaired)
+        chat = "2.51: CHAT_MSG_MONSTER_EMOTE: fired: unit spellcast start fired for target"
+        self.assertEqual(ocr_logs.normalize_ocr_line(chat), chat)
+        combat = "3.00: UNIT_COMBAT fired for target: Test [Action:W0UND FlagText: Amount:l23 SchoolMask:l6]"
+        self.assertEqual(ocr_logs.normalize_ocr_line(combat), combat)
+        self.assertTrue(any("MALFORMED UNIT_COMBAT PAYLOAD" in issue
+                            for issue in ocr_logs.audit_ocr_lines(["=== page.png ===", combat])))
+        valid = combat.replace("W0UND", "WOUND").replace("l23", "123").replace("l6", "16")
+        self.assertEqual(ocr_logs.audit_ocr_lines(["=== page.png ===", valid]), [])
+        malformed_cast = "3.01: UNIT_SPELLCAST_START fired for target: Test spell (l23)"
+        self.assertTrue(any("MISSING/MALFORMED CAST SPELL ID" in issue
+                            for issue in ocr_logs.audit_ocr_lines([malformed_cast])))
+
+    def test_consensus_does_not_replace_shifted_unit_or_chat_rows(self):
+        cast = "1.00: UNIT_SPELLCAST_START fired for target: Test spell (123)"
+        emote = "2.00: CHAT_MSG_MONSTER_EMOTE: fired: Test emote"
+        result = ocr_logs._consensus_pages([
+            [("page.png", [cast, emote])],
+            [("page.png", [emote])],
+            [("page.png", [emote])],
+        ])
+        self.assertEqual(result, [("page.png", [cast, emote])])
+        other_unit = cast.replace("target:", "nameplate1:")
+        result = ocr_logs._consensus_pages([
+            [("page.png", [cast, other_unit])],
+            [("page.png", [other_unit])],
+            [("page.png", [other_unit])],
+        ])
+        self.assertEqual(result, [("page.png", [cast, other_unit])])
+
+    def test_audit_exposes_pass_only_rows_and_preserves_reviewed_cache(self):
+        cast = "1.00: UNIT_SPELLCAST_START fired for target: Test spell (123)"
+        emote = "2.00: CHAT_MSG_MONSTER_EMOTE: fired: Test emote"
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "page.png").touch()
+            canonical = Path(directory, "log.txt")
+            canonical.write_text(f"=== page.png ===\n{emote}\n")
+            original = canonical.read_bytes()
+            Path(directory, "log2.txt").write_text(f"=== page.png ===\n{cast}\nunknown fragment\n")
+            with patch.object(ocr_logs, "ocr_folder", side_effect=AssertionError("Cache overwritten")):
+                ocr_logs.process_folders([directory], capture_format="text")
+            self.assertEqual(canonical.read_bytes(), original)
+            report = Path(directory, "ocr_issues.txt").read_text()
+            self.assertIn("OCR PASS ROW NOT MATCHED IN CANONICAL [page.png, log2.txt line 2]", report)
+            self.assertIn("unknown fragment", report)
+            self.assertIn("log2.txt line 3", report)
+
+    def test_empty_baseline_is_reported_instead_of_hiding_page(self):
+        pages = [[("empty.png", [])] for _ in range(3)]
+        lines = ocr_logs._flatten_pages(ocr_logs._consensus_pages(pages))
+        self.assertEqual(lines, ["=== empty.png ==="])
+        self.assertTrue(any("EMPTY OCR PAGE [empty.png]" in issue for issue in ocr_logs.audit_ocr_lines(lines)))
+
+    def test_tesseract_failure_is_not_an_empty_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "page.png").touch()
+            with patch.object(ocr_logs.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "tesseract")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    ocr_logs.ocr_folder(directory, capture_format="text")
+
+
 class RasterTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -146,6 +238,18 @@ class RasterTests(unittest.TestCase):
         self.assertIn(ocr_logs.BINARY_CACHE_MARKER, lines)
         for filename in ocr_logs.LOG_VARIANT_FILENAMES:
             self.assertIn(EVENT, (self.path.parent / filename).read_text())
+
+    def test_binary_pipeline_retains_new_events_and_unknown_rows_exactly(self):
+        rows = [
+            "2.00: UNIT_SPELLCAST_START fired for nameplate1: Rouncied (123)",
+            "2.01: UNIT_COMBAT fired for target: Test [Action:WOUND FlagText: Amount:123 SchoolMask:16]",
+            "2.02: NAME_PLATE_UNIT_REMOVED fired for nameplate1: unit unavailable",
+            "2.03: UNKNOWN_NEW_ROW preserve exact ASCII",
+        ]
+        render(self.path, rows)
+        with patch.object(ocr_logs.subprocess, "run", side_effect=AssertionError("Tesseract on binary")):
+            output = ocr_logs.ocr_folder(str(self.path.parent), capture_format="binary")
+        self.assertEqual(output, ["=== capture.png ===", ocr_logs.BINARY_CACHE_MARKER, *rows])
 
     def test_mixed_pages_use_real_english_tesseract_and_keep_binary_exact(self):
         render(self.path, [EVENT])

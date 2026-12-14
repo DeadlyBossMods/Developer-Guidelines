@@ -194,10 +194,11 @@ lifecycle hooks, and does not claim identical discovery behavior across agents.
 
 ## OCR tooling
 
-The included script uses Python **3.10 or newer**, Python's standard library, and
-the external `tesseract` executable with English (`eng`) language data. There are
-no pip dependencies. Install missing tools through the developer's normal package
-manager; verify `python3 --version`, `tesseract --version`, and
+The included script uses Python **3.10 or newer**, the dependencies in
+`bundle/Agent Tools/requirements-ocr.txt`, and the external `tesseract` executable
+with English (`eng`) language data. Pillow is required for automatic capture
+detection, including ordinary text screenshots. Install missing tools through
+the developer's normal package manager; verify `python3 --version`, `tesseract --version`, and
 `tesseract --list-langs` before a new OCR run.
 
 From the parent workspace, target actual pull directories:
@@ -211,8 +212,13 @@ pull. The targeted command preserves an existing canonical cache and refreshes
 its audit. Review implicated images, repair the canonical cache from evidence,
 then rerun the targeted command. Do not routinely use `--force`.
 
+New captures retain all nonempty rows, including Midnight filter-level-2 events
+and all Forever events. Unknown or malformed text, empty pages, and unmatched
+OCR-pass rows are reported for source review rather than silently discarded.
+Preserved older caches are not automatically backfilled.
+
 Use explicit paths when logs are outside the workspace. Untargeted modes search
-the script's relative `12.0 Logs` and `12.1 Logs` roots. Do not upload screenshots
+the script's relative `12.1 Logs` and `12.2 Logs` roots. Do not upload screenshots
 or caches containing personal account names to this repository.
 
 Encounter regression runners and their private corpora are not included. Obtain

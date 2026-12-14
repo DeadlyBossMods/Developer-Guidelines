@@ -2,11 +2,11 @@
 """
 ocr_logs.py — OCR all DBM log pull folders under known log roots and cache results.
 
-For each folder containing screenshot images (PNG/JPG/JPEG), produces a "log.txt" file with
-only the relevant DBM lines (ENCOUNTER_TIMELINE_EVENT_ADDED,
-ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED, ENCOUNTER_WARNING including severity,
-DBM_SetStage, ENCOUNTER_START, and UTC/UF/IEEU debug evidence for deterministic
-phase changes and warning disambiguation).
+For each folder containing screenshot images (PNG/JPG/JPEG), produces a "log.txt" file
+retaining all nonempty captured rows on every client. Unknown text is retained for
+source review, not silently filtered. This includes Midnight filter levels 1/2
+and all Forever events, including level 3. Capture settings still determine which
+rows were visible in the source images.
 Folders with an existing log.txt are skipped unless --force is passed.
 
 Usage:
@@ -30,8 +30,8 @@ from collections import Counter, defaultdict
 from dbm_binary_font import BinaryDecodeError, decode_image
 
 LOG_ROOTS = (
-    "12.0 Logs",
     "12.1 Logs",
+    "12.2 Logs",
 )
 
 RELEVANT_PATTERNS = (
@@ -40,12 +40,37 @@ RELEVANT_PATTERNS = (
     "ENCOUNTER_WARNING",
     "DBM_SetStage",
     "ENCOUNTER_START",
+    "ENCOUNTER_END",
+    "BOSS_KILL",
     "Starting hardcoded timer for eventID",
     "Hardcoded timer terminated for eventID",
     "refreshed before expired",
     "UTC fired for",
     "UF fired for",
     "IEEU fired for",
+    "IEEU: no boss units found",
+    "CHAT_MSG_MONSTER_YELL",
+    "CHAT_MSG_MONSTER_EMOTE",
+    "CHAT_MSG_MONSTER_SAY",
+    "CHAT_MSG_RAID_BOSS_EMOTE",
+    "RAID_BOSS_EMOTE",
+    "RAID_BOSS_WHISPER",
+    "StartCombat called by",
+    "EndCombat called by",
+    "Showing hardcoded warning",
+    "GenericTrash",
+)
+
+UNIT_EVENTS = (
+    "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED",
+    "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_CHANNEL_UPDATE",
+    "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+    "UNIT_SPELLCAST_EMPOWER_START", "UNIT_SPELLCAST_EMPOWER_STOP", "UNIT_SPELLCAST_EMPOWER_UPDATE",
+    "UNIT_SPELLCAST_RETICLE_CLEAR", "UNIT_SPELLCAST_RETICLE_TARGET", "UNIT_SPELLCAST_SENT",
+    "UNIT_FACTION", "UNIT_MODEL_CHANGED", "UNIT_DISPLAYPOWER",
+    "UNIT_POWER_BAR_SHOW", "UNIT_POWER_BAR_HIDE", "UNIT_COMBAT",
+    "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
 )
 
 LOG_FILENAME = "log.txt"
@@ -72,9 +97,48 @@ KNOWN_SPELL_ID_BY_CANON = {
 
 
 def is_relevant_line(line: str) -> bool:
-    line_without_color_markup = re.sub(r"\|c[0-9A-F]{8}|\|r", "", line, flags=re.IGNORECASE)
-    normalized = re.sub(r"[^A-Z0-9]", "", line_without_color_markup.upper())
-    return any(p in normalized for p in NORMALIZED_PATTERNS)
+    """Retain unknown text too, so the audit can expose OCR failures."""
+    return bool(line.strip())
+
+
+def _debug_body(line: str) -> str:
+    body = re.sub(r"^\s*\d+\.\d+\s*[:;]\s*", "", _strip_line_prefix(line))
+    body = re.sub(r"\|c[0-9A-F]{8}|\|r", "", body, flags=re.IGNORECASE)
+    return body
+
+
+def _recognized_debug_body(line: str) -> bool:
+    body = _debug_body(line)
+    normalized = re.sub(r"[^A-Z0-9]", "", body.upper())
+    return (
+        any(body.startswith(event + " fired for ") for event in UNIT_EVENTS)
+        or any(normalized.startswith(pattern) for pattern in NORMALIZED_PATTERNS)
+        or bool(re.match(r"Timer\b.*\brefreshed before expired\b", body))
+    )
+
+
+def _capture_row_issues(line: str, reference: str) -> list[str]:
+    issues: list[str] = []
+    if _parse_timestamp_prefix(line) is None:
+        issues.append(f"MISSING/MALFORMED TIMESTAMP OR WRAPPED TEXT [{reference}]: {line}")
+    if not _recognized_debug_body(line):
+        issues.append(f"UNRECOGNIZED DEBUG ROW [{reference}]: {line}; inspect image before proposing a repair rule.")
+    if any(character in line for character in ("\ufffd", "\x00")):
+        issues.append(f"INVALID OCR CHARACTER [{reference}]: {line!r}")
+    body = _debug_body(line)
+    event = body.split(" ", 1)[0]
+    if event in UNIT_EVENTS:
+        if not re.match(r"\S+ fired for [A-Za-z]+\d*: .+", body):
+            issues.append(f"MALFORMED UNIT EVENT [{reference}]: {line}")
+        if event.startswith("UNIT_SPELLCAST_") and event not in (
+            "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+        ) and not re.search(r"\(\d+\)(?:\s|$)", body):
+            issues.append(f"MISSING/MALFORMED CAST SPELL ID [{reference}]: {line}")
+        if event == "UNIT_COMBAT" and not re.search(
+            r"\[Action:[A-Z_]+ FlagText:[A-Z_]* Amount:-?\d+(?:\.\d+)? SchoolMask:\d+\]", body,
+        ):
+            issues.append(f"MALFORMED UNIT_COMBAT PAYLOAD [{reference}]: {line}")
+    return issues
 
 
 def normalize_ocr_line(line: str) -> str:
@@ -119,6 +183,14 @@ def normalize_ocr_line(line: str) -> str:
         line,
         flags=re.IGNORECASE,
     )
+
+    # Repair separators/case only in known unit-event headers, never payload text.
+    for event in UNIT_EVENTS:
+        header = r"[\W_]*".join(event.split("_"))
+        line = re.sub(
+            rf"^(\s*(?:\d+\.\d+\s*[:;]\s*)?){header}(?=\s+fired\s+for\b)",
+            rf"\g<1>{event}", line, count=1, flags=re.IGNORECASE,
+        )
 
     # Normalize malformed event/field tokens.
     line = re.sub(r"\bevent[lI]D\b", "eventID", line, flags=re.IGNORECASE)
@@ -1044,8 +1116,6 @@ def _write_log_lines(path: str, lines: list[str]) -> None:
 def _flatten_pages(pages: list[tuple[str, list[str]]]) -> list[str]:
     out: list[str] = []
     for fname, relevant in pages:
-        if not relevant:
-            continue
         out.append(f"=== {fname} ===")
         out.extend(relevant)
     return out
@@ -1164,6 +1234,7 @@ def _ocr_folder_pass(
             ["tesseract", path, "stdout", *tesseract_args],
             capture_output=True,
             text=True,
+            check=True,
         )
         page_lines = result.stdout.split("\n")
         relevant: list[str] = []
@@ -1190,12 +1261,10 @@ def _consensus_pages(pass_pages: list[list[tuple[str, list[str]]]]) -> list[tupl
     consensus: list[tuple[str, list[str]]] = []
     for fname in image_order:
         aligned = [pmap.get(fname, []) for pmap in pass_maps]
-        if not any(aligned):
-            continue
-
         # Deterministic baseline = log1 (first pass).
         baseline = aligned[0]
         if not baseline:
+            consensus.append((fname, []))
             continue
 
         merged: list[str] = []
@@ -1213,6 +1282,17 @@ def _consensus_pages(pass_pages: list[list[tuple[str, list[str]]]]) -> list[tupl
             base_event_kind = _timeline_event_kind(base_line)
             compatible = []
             for cand in candidates:
+                if not base_event_kind:
+                    base_parts = _parse_timestamp_prefix(base_line)
+                    candidate_parts = _parse_timestamp_prefix(cand)
+                    if bool(base_parts) != bool(candidate_parts):
+                        continue
+                    if base_parts and candidate_parts and (
+                        base_parts[1] != candidate_parts[1]
+                        or re.sub(r"\s+", "", _debug_body(base_line))
+                        != re.sub(r"\s+", "", _debug_body(cand))
+                    ):
+                        continue
                 if base_has_event and "eventID" not in cand:
                     continue
                 if base_has_spell and "spellID" not in cand:
@@ -1301,7 +1381,7 @@ def _deduplicate_adjacent_page_overlap(pages: list[tuple[str, list[str]]]) -> tu
 def ocr_folder(
     folder: str, write_pass_logs: bool = True, capture_format: str = "auto",
 ) -> list[str]:
-    """OCR all PNGs in folder via 3-pass consensus and return corrected filtered lines.
+    """OCR screenshots via 3-pass consensus and retain all nonempty captured lines.
 
     When write_pass_logs=True, intermediate pass logs are written as log1.txt/log2.txt/log3.txt.
     """
@@ -1378,6 +1458,7 @@ def audit_ocr_lines(lines: list[str]) -> list[str]:
     """
     issues: list[str] = []
     current_image = "unknown image"
+    image_row_counts: dict[str, int] = {}
     last_timestamp_by_image: dict[str, float] = {}
     latest_timestamp = 0.0
     additions: dict[int, dict[str, int | float | str | None]] = {}
@@ -1404,10 +1485,15 @@ def audit_ocr_lines(lines: list[str]) -> list[str]:
         image_match = re.match(r"^===\s+(.*?)\s+===$", line)
         if image_match:
             current_image = image_match.group(1)
+            image_row_counts.setdefault(current_image, 0)
             continue
+        if not line.strip() or line == BINARY_CACHE_MARKER:
+            continue
+        image_row_counts[current_image] = image_row_counts.get(current_image, 0) + 1
 
         timestamp_parts = _parse_timestamp_prefix(line)
         timestamp = float(timestamp_parts[1]) if timestamp_parts else None
+        issues.extend(_capture_row_issues(line, line_ref(line_number)))
         if timestamp is not None:
             latest_timestamp = max(latest_timestamp, timestamp)
             previous_timestamp = last_timestamp_by_image.get(current_image)
@@ -1467,6 +1553,10 @@ def audit_ocr_lines(lines: list[str]) -> list[str]:
             if state == 2 and timestamp is not None:
                 finished_events.append((event_id, timestamp, line_ref(line_number)))
 
+    for image, row_count in image_row_counts.items():
+        if row_count == 0:
+            issues.append(f"EMPTY OCR PAGE [{image}]: no captured rows; inspect the source image and all three passes.")
+
     for event_id in sorted(state_event_ids - additions.keys()):
         issues.append(
             f"STATE WITHOUT ADDED [{state_references[event_id]}]: event {event_id}; inspect this image and the preceding page boundary."
@@ -1498,6 +1588,42 @@ def audit_ocr_lines(lines: list[str]) -> list[str]:
     return issues
 
 
+def _audit_pass_coverage(folder: str, canonical: list[str]) -> list[str]:
+    """Expose unrecognized pass text and rows missing from the canonical baseline."""
+    issues: list[str] = []
+    # Ignore page location for coverage: adjacent-page overlap may have been removed.
+    canonical_keys = {
+        (parts[1], re.sub(r"\s+", " ", _debug_body(line)).strip())
+        for line in canonical if (parts := _parse_timestamp_prefix(line))
+    }
+    for filename in LOG_VARIANT_FILENAMES:
+        path = os.path.join(folder, filename)
+        if not os.path.isfile(path):
+            continue
+        image = "unknown image"
+        with open(path, encoding="utf-8") as source:
+            for number, raw in enumerate(source, 1):
+                line = raw.rstrip("\n")
+                header = re.match(r"^=== (.+) ===$", line)
+                if header:
+                    image = header.group(1)
+                    continue
+                if not line.strip() or line == BINARY_CACHE_MARKER:
+                    continue
+                reference = f"{image}, {filename} line {number}"
+                row_issues = _capture_row_issues(line, reference)
+                issues.extend(row_issues)
+                parts = _parse_timestamp_prefix(line)
+                if not row_issues and parts and (
+                    parts[1], re.sub(r"\s+", " ", _debug_body(line)).strip()
+                ) not in canonical_keys:
+                    issues.append(
+                        f"OCR PASS ROW NOT MATCHED IN CANONICAL [{reference}]: {line}; "
+                        "compare log.txt and all three passes with the source image; do not append automatically."
+                    )
+    return issues
+
+
 def audit_ocr_folder(folder: str, write_report: bool = True) -> list[str]:
     """Audit one cached pull folder and optionally refresh its ocr_issues.txt report."""
     log_path = os.path.join(folder, LOG_FILENAME)
@@ -1506,6 +1632,7 @@ def audit_ocr_folder(folder: str, write_report: bool = True) -> list[str]:
     with open(log_path, encoding="utf-8", errors="ignore") as f:
         lines = [line.rstrip("\n") for line in f]
     issues = audit_ocr_lines(lines)
+    issues.extend(_audit_pass_coverage(folder, lines))
     report_path = os.path.join(folder, OCR_ISSUES_FILENAME)
     if write_report:
         if issues:
