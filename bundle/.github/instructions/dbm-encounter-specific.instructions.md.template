@@ -1,6 +1,6 @@
 ---
 name: DBM Encounter-Specific Guidance
-description: "Use when maintaining Azhemoth, Ulatek, Nekzali, The Coiled Altar, Crown of the Cosmos, Lightblinded Vanguard, Commander Kroluk, Derelict Duo, Mchimba, Shalhadaar, Vorasius, Lost Explorers, or Kithix. Consolidates scoped encounter exceptions and historical findings."
+description: "Use when maintaining Archimonde's Fall, Azhemoth, Ulatek, Nekzali, The Coiled Altar, Crown of the Cosmos, Lightblinded Vanguard, Commander Kroluk, Derelict Duo, Mchimba, Shalhadaar, Vorasius, Lost Explorers, or Kithix. Consolidates scoped encounter exceptions and historical findings."
 ---
 
 # DBM Encounter-Specific Guidance
@@ -11,6 +11,10 @@ description: "Use when maintaining Azhemoth, Ulatek, Nekzali, The Coiled Altar, 
 - Consolidated on 2026-10-20 from saved memories, not revalidated against current modules or screenshots in this consolidation. Recorded observations retain their stated difficulty/corpus scope; they are not universal or current validation guarantees.
 - Before changing a recorded route, verify current code and relevant evidence using the [OCR procedure](dbm-log-ocr.instructions.md). Historical-only entries are not implementation instructions.
 - Source names below are historical provenance labels from the original guidance consolidation, not files supplied with this bundle or required local paths. Private memories, session plans, screenshot corpora, and prior test outputs are not distributed. Preserve provenance and evidence limitations; obtain relevant evidence from maintainers or reconstruct it before claiming new validation.
+
+## Archimonde's Fall
+
+- Map 3049, encounter 3462 is provisionally in DBM-Party-Forever. The reported 1.60.2 classification is a one-player dungeon; recheck it in newer builds and hotfixes before changing package ownership. Do not assume the classification is final.
 
 ## Azhemoth
 
