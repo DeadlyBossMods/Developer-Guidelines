@@ -113,8 +113,9 @@ description: "Use when diagnosing or fixing DBM bugs, adding or changing feature
 
 ## Agent tooling
 
-- Put agent-only scripts/replay runners in workspace-root `Agent Tools/`, outside addon repositories unless explicitly requested. Run them from the workspace root with quoted paths.
+- Put agent-created tests, scripts, and replay runners, including temporary ones, in workspace-root `Agent Tools/`, outside addon repositories unless explicitly requested. Run them from the workspace root with quoted paths.
 - Prefer ad hoc checks when a reusable runner adds little value.
+- When a test or tool appears temporary, stale, or no longer useful for future testing, propose removing it and obtain user approval before deletion.
 
 ## Mythic+ scope
 

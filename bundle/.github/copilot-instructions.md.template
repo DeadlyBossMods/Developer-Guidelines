@@ -7,7 +7,7 @@
 
 ## Maintaining Persistent Guidance
 - Topic files live in the workspace-root `.github/instructions/` directory. Links such as `instructions/dbm-development.instructions.md` below are relative to this entry-point file, `.github/copilot-instructions.md`; resolve them to `.github/instructions/dbm-development.instructions.md`, not to a workspace-root `instructions/` directory.
-- When saving or updating durable DBM guidance, update the appropriate existing topic in [instructions/](instructions/). Do not create parallel policy copies in legacy memory-tool stores or session plans.
+- Use the topics in [instructions/](instructions/) as the authoritative source for durable DBM guidance, not separate memory stores. Before saving or updating guidance, propose the change and obtain user approval; once approved, update the appropriate existing topic. Do not create parallel policy copies in legacy memory-tool stores or session plans.
 - Keep encounter-specific guidance in [DBM Encounter-Specific Guidance](instructions/dbm-encounter-specific.instructions.md); promote broadly applicable lessons to the relevant general topic instead.
 - Personal cross-project preferences belong in each developer's user-level agent configuration, not this shared DBM guidance. Do not overwrite or publish personal instructions during installation.
 - Before adding a rule, check existing guidance and reconcile it. Save the final accepted outcome and useful constraints, not canceled proposals or mistaken-test narratives.
