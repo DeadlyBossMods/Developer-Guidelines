@@ -37,8 +37,8 @@
 - In-game demo: /dbm test. GUI buttons previewing renames, timers, and alerts are independent production features and must be preserved.
 
 ## Screenshot Log Analysis
-- Before locating pull logs, checking capture completeness, interpreting screenshot logs, or changing log-derived routing, read and follow the [DBM Log OCR Procedure](instructions/dbm-log-ocr.instructions.md).
-- Use the designated three-pass OCR pipeline, resolve or explicitly report audit issues, and reuse the repaired per-pull cache. Do not substitute raw Tesseract, image-only review, or per-image sidecars.
+- Before locating pull logs, checking capture completeness, interpreting screenshot logs, or changing log-derived routing, read and follow the [DBM Screenshot Log Procedure](instructions/dbm-log-ocr.instructions.md).
+- Use LibExfiltrator decoding by default and preserve complete per-pull output. Use the legacy three-pass OCR pipeline only when explicitly requested for specific files or folders; never silently switch pipelines.
 - If the required procedure cannot be completed, report the blocker before proceeding or claiming validation.
 
 ## Hardcoded Timeline Routing

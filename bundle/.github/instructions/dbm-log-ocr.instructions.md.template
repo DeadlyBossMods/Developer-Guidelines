@@ -1,9 +1,9 @@
 ---
-name: DBM Log OCR
-description: "Use when locating or organizing DBM pull screenshots and logs, checking capture completeness, interpreting screenshot logs or encounter timeline evidence, or changing log-derived timer routing. Defines the mandatory OCR cache and audit procedure."
+name: DBM Screenshot Log Analysis
+description: "Use when locating or organizing DBM pull screenshots and logs, checking capture completeness, interpreting screenshot logs or encounter timeline evidence, or changing log-derived timer routing. Defines the mandatory decoding and legacy OCR procedures."
 ---
 
-# DBM Log OCR Procedure
+# DBM Screenshot Log Procedure
 
 ## Log discovery
 
@@ -14,54 +14,40 @@ description: "Use when locating or organizing DBM pull screenshots and logs, che
 ## Latest automatic capture
 
 - When asked to capture or process the latest pull from screenshots, inspect only the top level of the configured screenshot inbox. Do not recursively search archived screenshots for automatic captures.
-- Identify the latest automatic capture and its page order from the screenshots, using the encounter-start line to identify the boss and captured encounter metadata for difficulty. Check completeness and page boundaries, and distinguish unrelated screenshots or adjacent pulls; timestamps alone do not prove that files belong to one pull. This discovery inspection does not replace the required OCR pipeline or audit.
+- Identify the latest automatic capture using the decoder and its capture ID, then use decoded encounter-start and difficulty metadata to identify the pull. Verify completeness and distinguish unrelated screenshots or adjacent captures; timestamps alone do not prove that files belong to one pull. For explicitly selected legacy captures, identify the pull and page boundaries from the screenshots using the legacy procedure instead.
 - Choose the applicable live-week or PTR destination, following the workspace's existing dungeon, boss, and pull naming conventions. Move only the verified screenshots into a separate pull folder, preserving their filenames and order. Do not overwrite files or mix pulls or existing reviewed caches. If the encounter, difficulty, capture boundaries, completeness, or destination is unclear, stop and ask rather than guessing or moving unrelated screenshots.
-- After moving, follow the crop check, approval, canonical OCR, and audit procedures below before analysis. Crops remain non-destructive; moving originals does not authorize editing them.
+- Decode and verify the capture before analysis. Do not crop, resize, resample, or otherwise alter encoded screenshots; moving originals does not authorize editing them.
 
-## Crop check before OCR
+## Required default: LibExfiltrator decoding
 
-- Before running new OCR, check the pull's screenshots for unrelated text, UI, buttons, or lines that could confuse OCR. Empty space or black margins alone do not require cropping; if no cropping is needed, proceed without prompting. Reusing an existing cache and refreshing its audit does not require a crop check.
-- When cropping is needed, prepare non-destructive candidate crops that exclude unrelated UI while preserving every visible log row and both ends of each row. Preserve binary capture headers and framing; do not resize or resample. Cropping cannot recover content already clipped in the original.
-- Show the candidate crops to the user and ask them to verify and approve them before running OCR. Wait for explicit approval; revise rejected crops or stop if the boundaries are uncertain. Never proceed automatically on unapproved crops.
-- Run the canonical pipeline on a working pull folder containing the approved crops and any unchanged screenshots, preserving page order. Keep the originals untouched and preserve the resulting canonical cache, three pass files, and audit report with the original pull without overwriting an existing reviewed cache. Use the original images when investigating capture completeness or audit issues.
-
-## Required pipeline
-
-Before interpreting screenshot logs or changing log-derived routing, run the [canonical OCR script](<../../Agent Tools/ocr_logs.py>) from the workspace root for the requested pull folders, or the approved working folders described above:
+- Before interpreting screenshot logs or changing log-derived routing, use [LibExfiltrator's decoder](../../LibExfiltrator/tools/decode.py) and consult its [README](../../LibExfiltrator/README.md). Resolve these examples against the actual checkout. This is the default even for older captures; use the legacy pipeline only when the user explicitly requests it for the specific files or folders. If a capture cannot be decoded, report the failure and ask instead of silently switching pipelines.
+- Run the decoder on all verified PNG pages of one capture, passing each explicit path, from the workspace root:
 
 ```sh
-python3 "Agent Tools/ocr_logs.py" --folder "<pull-folder>"
+python3 -I "LibExfiltrator/tools/decode.py" "<page1.png>" "<page2.png>"
 ```
 
-Additional pull folders can follow the first path. Do not substitute raw Tesseract, per-image sidecars, or an image-only review for this pipeline.
+- The decoder needs Pillow in the chosen Python environment. If `python3` lacks it, use an existing environment with Pillow and the same `-I` command. Without page arguments the decoder searches for the newest capture in its configured screenshot folder; set `LEX_SCREENSHOTS` to the configured screenshot inbox when using that mode. Its search is limited to the newest 40 PNG files, so do not treat it as an exhaustive archive search. Its CLI outputs records, not the selected filenames; use its `newest_capture()` helper to identify the exact paths and reported problems before moving pages. Explicit paths are preferred for identified pulls. The plain-text export has no decoder marker and is not a dense encoded capture.
+- Preserve the complete successful JSON Lines output as a per-pull `decoded.jsonl` cache alongside the original screenshots, retaining capture ID, label, record numbers, values, and secret flags in order. DBM currently exports each log line as a record value; use those values for analysis, preserving their exact text and chronology. Derived text for existing replay tools must not replace the JSONL or overwrite an existing reviewed `log.txt`.
+- Check the exit status and stderr before accepting output; write to a temporary file first and publish the cache only after a successful complete decode. Never overwrite an existing cache or reviewed OCR repairs without agreement. Verify that cached data corresponds to the selected capture before reuse.
+- Missing pages, damaged/cut-off chunks, missing records, mixed capture IDs, and other decoder complaints are blockers for complete analysis. The decoder normally emits no records on failure; `--partial` is for diagnosis only and still exits unsuccessfully. Report the exact problems and obtain missing originals or a new capture; do not label partial output complete, guess repairs, or fall back to OCR automatically.
+- Decoder checks do not prove that the game captured every event: export cancellation, capture filtering, source truncation, or missing encounter boundaries can still limit evidence. Check decoded start/end metadata and coverage, and report limits. A public line may already be marked as cut off by DBM even if decoding succeeds.
 
-Use an existing Python environment with the required dependencies when available; the command above uses whichever interpreter `python3` resolves to. Auto-detection loads Pillow even for ordinary text screenshots. If the selected interpreter lacks a dependency, prefer an already-configured virtual environment over changing a system installation; otherwise install the missing dependencies from `Agent Tools/requirements-ocr.txt` in the chosen environment. Use that interpreter for the same canonical command and audit reruns.
+## Legacy OCR: explicit request only
 
-The targeted command preserves an existing canonical cache and refreshes its audit. For a new cache, preserve all three pass files (`log1.txt`, `log2.txt`, `log3.txt`), the canonical `log.txt`, and `ocr_issues.txt`. Do not use `--force` routinely: it overwrites the canonical cache and may discard reviewed repairs.
-
-## Optional binary captures
-
-- The debug viewer keeps the human-readable font by default. Its binary-font button selects the experimental ASCII Binary v1 font without inspecting or encoding secret text in Lua. Capture the full panel, including the binary page-count header and both ends of every row.
-- `dbm_binary_font.py` must be installed beside `ocr_logs.py`. Pillow handles binary decoding; fontTools is needed only to regenerate the font. Tesseract remains required for ordinary text.
-- Auto mode supports ordinary text, binary, and mixed folders. For a known binary folder, add `--capture-format binary` to the canonical command so completely unreadable pages also fail explicitly. `--capture-format text` selects the original English OCR path without loading Pillow.
-- Binary decoding checks three pixel thresholds, per-character parity, row framing, and the declared page row count. Failures require source review/recapture, not guessed text or fallback to English OCR. Verified binary sections are marked in `log.txt` and excluded from English repair heuristics, including `--normalize`; text sections retain the normal three-pass corrections.
-- Binary v1 preserves printable ASCII only. Non-ASCII names, embedded textures, insufficient pixel resolution, clipping, and resampling are unsupported/error cases. Desktop raster tests do not establish WoW rendering or secret-value safety in game. Do not claim near-100% accuracy or complete capture from a successful decode alone.
-
-## Resolve audit issues before routing
-
-Inspect every screenshot implicated by an audit issue. Correct `log.txt` directly from image evidence, preserving the original three pass files, then rerun the same targeted command to refresh the audit without overwriting those repairs.
-
-Report genuinely ambiguous issues or confirmed API anomalies before routing work. If the audit still flags image-confirmed lines, distinguish those reviewed flags from unresolved errors; never guess a repair merely to clear a warning.
-
-Images remain authoritative; the repaired canonical cache is the reusable working source. Do not reopen all images in later sessions unless a specific doubt or missing evidence requires it.
+- Retain [ocr_logs.py](<../../Agent Tools/ocr_logs.py>) and the prior three-pass workflow for the specific old-format files or folders the user explicitly selects. Do not use raw Tesseract, image-only review, or per-image sidecars as substitutes. The old experimental DBM Binary v1 font is separate from LibExfiltrator's encoded format.
+- Before a new legacy OCR run, check screenshots for unrelated UI or text. If cropping is needed, prepare non-destructive candidates preserving all visible rows and both ends, including any binary headers and framing, without resizing or resampling. Show the candidates and wait for explicit approval before running OCR. Empty margins alone do not require cropping; reusing a cache does not require a crop check.
+- Run `python3 "Agent Tools/ocr_logs.py" --folder "<pull-folder>"` from the workspace root on the selected folder or approved working folder containing approved crops and unchanged screenshots in page order. Additional folders may follow. Keep originals untouched and preserve outputs with the original pull without overwriting existing reviewed caches. Use an existing suitable Python environment; if dependencies are missing, use `Agent Tools/requirements-ocr.txt`. Tesseract with English language data is needed for text; `dbm_binary_font.py` must remain beside the script for its legacy binary mode.
+- Preserve `log1.txt`, `log2.txt`, `log3.txt`, `log.txt`, and `ocr_issues.txt` with the pull. The targeted command preserves an existing canonical cache and refreshes its audit; do not routinely use `--force`. Inspect every implicated screenshot, repair `log.txt` only from image evidence, and rerun the targeted command. Preserve original pass files, distinguish reviewed persistent flags from unresolved errors, and report ambiguity before routing.
+- The legacy `auto` mode detects text and DBM Binary v1; use `--capture-format binary` for known binary captures or `--capture-format text` for the text path. Binary failures require source review or recapture, not guessed text or automatic fallback. Binary v1 is ASCII-only; its framing/parity checks and limitations are distinct from LibExfiltrator.
 
 ## Evidence boundaries
 
 - A pull folder is one encounter stream. Merge its pages, but do not mix pulls or weeks.
-- Keep the script's conservative adjacent-page deduplication and timestamp safeguards in the script and its reference material; do not duplicate their implementation in always-loaded instructions.
-- New OCR runs retain all nonempty captured rows on every client, including at least Midnight filter-level-2 events and all Forever events, including level 3. Capture settings still determine which rows were visible; OCR cannot recover events hidden by the viewer's filter. Older caches used a narrow whitelist; an event absent from cached text is not proof it never occurred, and a cache-preserving audit does not backfill omitted rows. Inspect the relevant source screenshots and repair the canonical cache through the review procedure rather than routinely using `--force`.
-- Unknown headers, wrapped/unrecognized text, malformed timestamps or supported payload fields, empty OCR pages, and unmatched pass rows are review issues, not permission to guess a repair. Reports identify source screenshots and canonical/pass line numbers with the offending text. Original pass files remain unchanged, so image-confirmed pass flags can persist after canonical repairs; distinguish them from unresolved issues. Propose new artifact rules only from image-confirmed examples and regression tests, without changing spell identity, public routing fields, or raw numeric evidence speculatively.
-- If the script or required outputs are unavailable, explicitly report the blocker instead of silently switching workflows or claiming OCR or replay completion.
+- Capture settings determine which rows were recorded; neither decoding nor OCR recovers filtered events. Older OCR caches used a narrow whitelist, and an audit does not backfill omitted rows. An absent cached event is not proof it never occurred; follow the explicitly selected legacy review procedure when needed.
+- Legacy unknown headers, malformed fields, empty pages, or unmatched OCR-pass rows require source review, not guessed repairs. Keep adjacent-page deduplication and timestamp safeguards in the legacy script; propose new artifact rules only from image-confirmed examples and regression tests.
+- Decoded secret-marked data is offline evidence, not permission for addon code to inspect secret payloads at runtime. Follow the routing and secret-safe API rules.
+- If the required decoder, script, source pages, or complete output is unavailable, report the blocker rather than silently switching workflows or claiming successful analysis or replay.
 
 ## Capture completeness
 

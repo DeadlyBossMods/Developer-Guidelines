@@ -9,8 +9,8 @@ DB2 scaffolding, timeline routing, and screenshot-log analysis.
 - [Workspace entry-point template](bundle/.github/copilot-instructions.md.template).
 - [Nine topic templates](bundle/.github/instructions/), loaded through the entry
   point's task-specific links rather than putting every rule in every request.
-- [Canonical three-pass OCR pipeline](<bundle/Agent Tools/ocr_logs.py>).
-- [Binary capture decoder/font generator](<bundle/Agent Tools/dbm_binary_font.py>),
+- [Legacy three-pass OCR pipeline](<bundle/Agent Tools/ocr_logs.py>).
+- [Legacy binary capture decoder/font generator](<bundle/Agent Tools/dbm_binary_font.py>),
   [regression tests](<bundle/Agent Tools/test_dbm_binary_font.py>), and
   [Python dependencies](<bundle/Agent Tools/requirements-ocr.txt>).
 - [Debug viewer lifecycle check](<bundle/Agent Tools/debug_binary_font_check.lua>).
@@ -20,6 +20,9 @@ layout, personal configuration, and historical provenance. Personal instructions
 private memories/session plans, screenshots, caches, and encounter replay runners
 are not included. Recorded test results remain historical, not newly verified
 claims. This repository is not an addon and does not belong in `Interface/AddOns`.
+The default screenshot decoder comes from a separate
+[LibExfiltrator checkout](https://github.com/DeadlyBossMods/LibExfiltrator);
+it is not included in this bundle.
 
 ## Why templates?
 
@@ -54,6 +57,7 @@ DBM Workspace/
     requirements-ocr.txt
   DBM-Retail/            # checkout of DeadlyBossMods/DeadlyBossMods
   DBM-Dungeons/          # dungeon checkout, when needed
+  LibExfiltrator/        # default screenshot decoder
   Developer-Guidelines/  # this repository; distribution source only
 ```
 
@@ -84,47 +88,37 @@ of copying the entire bundle.
      `.github/instructions/*.instructions.md`.
    - Copy all files from `bundle/Agent Tools/` into `Agent Tools/`, unchanged.
      Keep the binary decoder beside the OCR entry point.
-4. Preserve existing settings, personal instructions, and agent-specific loaders.
+4. Obtain a separate LibExfiltrator checkout for the default screenshot decoder;
+   resolve its location against the actual workspace. Install Pillow in the
+   Python environment used to run it.
+5. Preserve existing settings, personal instructions, and agent-specific loaders.
    Reconcile conflicting guidance with the developer rather than silently
    replacing it. Do not create a duplicate full-policy `AGENTS.md` or user-level
    copy; agents without Copilot instruction discovery can be directed to the
    installed entry point explicitly.
-5. Verify discovery in a new agent conversation as described below.
+6. Verify discovery in a new agent conversation as described below.
 
 No installer, background updater, or automatic overwrite is included.
 
-### OCR dependencies and binary captures
+### Screenshot decoder and legacy OCR
 
-Use an existing Python environment or create one in the workspace:
-
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r "Agent Tools/requirements-ocr.txt"
-.venv/bin/python "Agent Tools/ocr_logs.py" --folder "<pull-folder>"
-```
-
-Tesseract with English language data remains an external prerequisite for text
-captures. The default `auto` mode detects the optional DBM Binary v1 font per
-image, so text and binary screenshots may share a pull folder. For known binary
-captures add `--capture-format binary` to reject even completely unreadable
-pages; `--capture-format text` forces the original Tesseract-only path.
-
-Binary pages must include their page header and every complete row. Decoding
-requires three pixel thresholds to agree and checks framing, parity, and the
-page row count before writing logs. Damaged captures fail explicitly; verified
-binary text is not subjected to English spelling/timestamp repair heuristics.
-Existing canonical caches are still preserved unless `--force` is requested.
-The feature is ASCII-only and experimental until verified in game; font scaling
-and screenshot resampling can invalidate cells. See the OCR topic for evidence
-and review requirements.
-
-The regression tests expect the recommended sibling `DBM-Retail` checkout with
-its bundled `DBM-Core/fonts/DBMBinary.ttf`. Run them from the workspace:
+Use an existing Python environment with Pillow. From the workspace root, pass
+all pages of one capture to the separately checked-out decoder:
 
 ```sh
-.venv/bin/python "Agent Tools/test_dbm_binary_font.py"
-lua "Agent Tools/debug_binary_font_check.lua"
+python3 -I "LibExfiltrator/tools/decode.py" "<page1.png>" "<page2.png>"
 ```
+
+The decoder emits JSON Lines; check stderr and exit status, then preserve the
+complete result with the pull. See the screenshot-log topic and LibExfiltrator
+README for capture identification, failure handling, and evidence limits. Do
+not automatically switch to OCR if decoding fails.
+
+The bundled three-pass OCR pipeline and experimental DBM Binary v1 tools remain
+available only when explicitly requested for specific legacy captures. Their
+Python dependencies are in `Agent Tools/requirements-ocr.txt`; text OCR also
+requires Tesseract with English language data. Binary v1 is a separate format
+from LibExfiltrator. Keep the legacy decoder beside the OCR entry point.
 
 ### Copyable agent setup request
 
@@ -142,8 +136,8 @@ For other projects, selectively adapt only guidance relevant to that project.
 Do not assume all WoW addons use DBM's architecture, APIs, helpers, testing
 infrastructure, or development workflows. Exclude DBM-specific module,
 encounter, timeline, and historical implementation instructions unless the
-project actually uses them. Exclude screenshot OCR guidance and tooling unless
-that workflow is explicitly wanted.
+project actually uses them. Exclude screenshot-log guidance and decoder/OCR
+tooling unless that workflow is explicitly wanted.
 
 Retain applicable general principles, such as efficient feature lifecycles,
 matching surrounding code, evidence-based API usage, secret-safe handling,
@@ -176,12 +170,12 @@ workspace and ask:
 ```text
 Without changing files, identify the active DBM workspace instruction entry point.
 Read its linked guidance for localization and screenshot-log analysis.
-Explain the display-versus-trigger translation rule and the required OCR command.
+Explain the display-versus-trigger translation rule and the default screenshot decoder.
 Report missing files or tools; do not read distribution templates as active policy.
 ```
 
 Confirm that the agent reports the **installed** entry point and topics, the ban
-on inventing translated client-text triggers, and the canonical three-pass OCR
+on inventing translated client-text triggers, and the LibExfiltrator decoder
 command. Check the agent's instruction-loading diagnostics where available;
 correct answers alone do not prove automatic discovery.
 
@@ -192,8 +186,10 @@ workflows are not required by the installed guidance.
 File-based guidance is not deterministic enforcement. This package includes no
 lifecycle hooks, and does not claim identical discovery behavior across agents.
 
-## OCR tooling
+## Legacy OCR tooling
 
+Use this workflow only when explicitly requested for the specific legacy
+files or folders; it is not an automatic fallback for decoder failures.
 The included script uses Python **3.10 or newer**, the dependencies in
 `bundle/Agent Tools/requirements-ocr.txt`, and the external `tesseract` executable
 with English (`eng`) language data. Pillow is required for automatic capture
@@ -212,7 +208,7 @@ pull. The targeted command preserves an existing canonical cache and refreshes
 its audit. Review implicated images, repair the canonical cache from evidence,
 then rerun the targeted command. Do not routinely use `--force`.
 
-New captures retain all nonempty rows, including Midnight filter-level-2 events
+Legacy OCR retains all nonempty captured rows, including Midnight filter-level-2 events
 and all Forever events. Unknown or malformed text, empty pages, and unmatched
 OCR-pass rows are reported for source review rather than silently discarded.
 Preserved older caches are not automatically backfilled.
