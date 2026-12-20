@@ -7,6 +7,7 @@ description: "Use when diagnosing or fixing DBM bugs, adding or changing feature
 
 ## Evidence and adoption scope
 
+- Evaluate performance and other concerns against realistic usage. When reporting an issue, clearly state its trigger conditions, expected impact, and any uncertainty so the user can judge whether it warrants action.
 - Distinguish an external addon's observed implementation, a demonstrated DBM defect, approved scope, and completed/live-validated work. Similar code or a different layout alone is not a defect or permission for a broader port; source similarity does not establish performance gains or taint safety.
 - Verify live state and expected outputs after a reported restore or completed action; an action summary alone is not evidence of completion. This does not authorize discarding changes.
 - Mocks must execute the lifecycle whose correctness is claimed. For scheduling/cleanup claims, run queued callbacks and verify unaffected owners rather than relying on no-op stubs or pass totals alone.
