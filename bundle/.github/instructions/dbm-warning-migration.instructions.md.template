@@ -1,0 +1,46 @@
+---
+name: DBM Warning Migration
+description: "Use when migrating legacy DBM announce or special-warning objects to mod:Warning, including option identities, direct option references, collisions, and validation."
+---
+
+# DBM Warning Migration
+
+Use the [development conventions](dbm-development.instructions.md), [secret-safe warning rules](dbm-warning-rendering.instructions.md), and applicable [timeline helper rules](dbm-timeline-helpers.instructions.md) alongside this topic. Migration is not permission to change encounter mechanics, routing, or warning behavior.
+
+## Inventory and constructor mapping
+
+- Inspect the current legacy and unified constructor implementations and the module's actual calls before converting. Inventory active and commented declarations, option keys and versions, direct option references, and possible key collisions. Do not assume a script designed for one package supports every constructor shape.
+- Keep each `mod:Warning` declaration on one line and explicitly specify `color`, even when it equals the default. Set `special = true` for an authored-special warning; omit it for an authored-regular warning. Users can change presentation independently of that default.
+- Rename migrated `specWarn...` object locals to `warn...` and update their active and commented references. Keep distinct objects distinct: if a name already exists, use a descriptive suffix, such as `warnShadowTaunt` alongside `warnShadow`. Do not change saved option keys or string contents merely because a local was renamed; ask if ownership or a safe name is unclear.
+- Within a logical declaration group containing both authored defaults, separate them under `--Regular Warnings` and `--Special Warnings`. These headings describe defaults, not the player's current presentation. Preserve scopes and meaningful encounter sections; do not move declarations across them or change initialization order where it affects behavior.
+- Preserve the warning type and spell or stage identity, role/default, custom option identity, version, difficulty, icon, filtering, mute behavior, voice support and version, and other meaningful constructor arguments. Check each wrapper's actual defaults and argument positions, including shorthand option versions, before mapping. Preserve activation and commenting state, handlers, warning methods, fallback registrations, sounds, voices, and routing unless a separately approved decision requires otherwise.
+- For ordinary legacy warning palette colors 1, 2, 3, and 4, use unified colors 0, 1, 2, and 3 respectively; verify omitted wrapper defaults. For supported special-warning tiers 1 through 4, the unified color retains that tier. Check muted, custom, or otherwise unusual cases individually rather than forcing them into these mappings.
+- Preserve voice-pack replacement semantics, including version thresholds and dynamic `Play` calls; do not infer a single fixed voice where calls use different voices. Preserve Blizzard warning interception and its audio ownership. If legacy and unified behavior differ, explain the actual difference and ask before adopting it; a decision for one encounter does not automatically authorize changes elsewhere.
+- `NewPhaseChangeAnnounce` maps to `type = "stagechange"` with `spellId = 0`, not a separate warning per stage. Preserve its formatted stage text passed to `Show` and its `Play` calls. Check the original color, sound/voice version, option identity, and any custom arguments rather than assuming defaults.
+- Preserve commented scaffolds and associated calls unless their treatment is explicitly decided. Do not fetch new DB2 data or reinterpret an encounter merely to migrate its constructors.
+
+## Option identity and references
+
+- For released content, supply the exact old option key through `legacyOption`, including explicit custom names and version suffixes, when the identity actually changes and migration is supported. Verify old and new keys against the constructors; generated keys normally use `announce` or `SpecWarn` for legacy objects and `Warning` for unified objects, but custom names and special cases require inspection. Preserve enablement, color, sound, notes, profile behavior, and relevant shared-note compatibility.
+- Do not add a legacy migration merely because a warning exists. TheWorldcore's 12.2 PTR-only migration was explicitly excluded because it had not loaded on retail. Treat that decision as scoped to that migration, not a blanket rule for other unreleased content or future versions; ask when release or saved-setting history is unclear.
+- `legacyOption` migrates stored values; it does not alias `self.Options` at runtime. Audit all references to each changed key, including bracket/dot access, writes, suffixes, constructed strings, and relevant external consumers. Point checks to the owning warning's current `option` where applicable, guarding the optional field and preserving the original branch logic. For example:
+
+  ```lua
+  if warnShadowTaunt.option and self.Options[warnShadowTaunt.option] and (self:IsTank() or not DBM.Options.FilterTankSpec) then
+  ```
+
+  This preserves Ebonroc's choice between the enabled taunt warning and its ordinary-warning fallback regardless of the user's Regular/Special presentation. For option-less objects, shared/custom keys, suffixes, or references whose ownership is unclear, trace their actual semantics and ask before guessing. Do not add a global legacy-key alias as a shortcut.
+- Search for stale references after conversion, including in dependent files and integrations, not only the declaration. Preserve intentional references still owned by an unmigrated object.
+
+## Collisions and decisions
+
+- Compute actual generated identities for active and commented declarations before conversion. Regular and special warnings with the same spell, type, and version can collapse to one unified key even when their old keys differ. Check cross-branch activation, callbacks, existing settings and uses; different warning types or versions are not automatically duplicates.
+- If one colliding declaration is active and the other is commented, migrate the active object and retain the other as a migrated, commented scaffold with a note that the collision needs review. If both are commented, migrate both, leave both commented, and note the collision for review. Preserve distinct local names and associated commented references; resolve the shared option identity before activating a conflicting scaffold.
+- If both colliding declarations are active, present the conflict and its behavior/settings impact for a decision. Do not silently merge warnings, discard an alternative, alter version/option identities, or choose which saved settings survive. A decision about a particular commented alternative is not permission to remove another.
+- Preserve distinct warning paths and options when they serve different roles or users. Ask when an active shared key, custom option, external integration, conversion gap, or behavior difference cannot be reconciled safely.
+
+## Validation
+
+- Compare migrated declarations and behavior against the real legacy objects: identity, option defaults and migration, roles, colors, voices, filters, mute settings, icons, versions, and activation. Exercise both enabled and disabled option-reference branches and their fallback behavior, including the applicable role/filter combinations. Check saved settings and profiles as well as fresh defaults.
+- Check generated keys for active collisions and documented commented alternatives, missing or stale references, unchanged active/commented status, and unintended changes to routing, registrations, lifecycle, or other objects. Where relevant, execute actual callbacks and encounter replays, preserving event order and cleanup.
+- Run Lua 5.1 syntax, Luacheck, and correctly configured edited-file LuaLS diagnostics under the [scope-aware checklist](dbm-development.instructions.md#luals-validation-parity). Report existing diagnostics, blocked replays, and coverage limits. Desktop mocks and source comparisons do not establish live-client secret safety, audio, or encounter behavior.

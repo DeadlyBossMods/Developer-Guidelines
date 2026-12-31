@@ -2,12 +2,12 @@
 
 Shared development and AI-agent guidance for DeadlyBossMods projects: code style,
 efficient feature lifecycles, LuaLS validation, secret-safe APIs, localization,
-DB2 scaffolding, timeline routing, and screenshot-log analysis.
+warning migration, DB2 scaffolding, timeline routing, and screenshot-log analysis.
 
 ## What is included
 
 - [Workspace entry-point template](bundle/.github/copilot-instructions.md.template).
-- [Nine topic templates](bundle/.github/instructions/), loaded through the entry
+- [Ten topic templates](bundle/.github/instructions/), loaded through the entry
   point's task-specific links rather than putting every rule in every request.
 - [Legacy three-pass OCR pipeline](<bundle/Agent Tools/ocr_logs.py>).
 - [Legacy binary capture decoder/font generator](<bundle/Agent Tools/dbm_binary_font.py>),
@@ -48,7 +48,7 @@ DBM Workspace/
     copilot-instructions.md
     instructions/
       dbm-development.instructions.md
-      ...eight other topic files...
+      ...nine other topic files...
   Agent Tools/
     ocr_logs.py
     dbm_binary_font.py
